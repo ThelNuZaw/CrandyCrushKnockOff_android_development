@@ -115,6 +115,8 @@
                 android:layout_gravity="center"
                 android:alignmentMode="alignBounds"
                 android:background="@drawable/bg_board"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:columnCount="8"
                 android:elevation="10dp"
                 android:padding="12dp"

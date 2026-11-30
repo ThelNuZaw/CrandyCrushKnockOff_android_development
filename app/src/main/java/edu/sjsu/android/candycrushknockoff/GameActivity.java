@@ -1,9 +1,17 @@
 package edu.sjsu.android.candycrushknockoff;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.content.Intent;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
@@ -15,6 +23,8 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 public class GameActivity extends AppCompatActivity
@@ -44,7 +54,20 @@ public class GameActivity extends AppCompatActivity
     private GridLayout boardGrid;
     private boolean filled;
     private int[] boardState;
-    private int selectedIndex = -1;
+    private int cellSize;
+    private int touchSlop;
+    private boolean busy;
+    private int dragIndex = -1;
+    private int dragNeighbor = -1;
+    private float downX;
+    private float downY;
+    private boolean dragLocked;
+    private boolean dragHorizontal;
+    private int dragSign;
+    private int[] settledBoard;
+    private int settledRemoved;
+    private Animator running;
+    private int animToken;
     private final Random random = new Random();
 
     @Override
@@ -77,6 +100,9 @@ public class GameActivity extends AppCompatActivity
                 .setOnClickListener(v -> onMainMenu());
 
         boardGrid = findViewById(R.id.boardGrid);
+        boardGrid.setClipChildren(false);
+        boardGrid.setClipToPadding(false);
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
 
         // Restore progress after rotation or activity recreation.
         if (savedInstanceState != null) {
@@ -139,7 +165,7 @@ public class GameActivity extends AppCompatActivity
                 - boardGrid.getPaddingLeft()
                 - boardGrid.getPaddingRight();
 
-        int cellSize = innerWidth / COLS;
+        cellSize = innerWidth / COLS;
 
         int[][] placed = new int[ROWS][COLS];
         Random random = new Random();
@@ -182,7 +208,7 @@ public class GameActivity extends AppCompatActivity
                 piece.setEnabled(!gameEnded);
 
                 final int index = row * COLS + col;
-                piece.setOnClickListener(v -> onCandyTapped(index));
+                piece.setOnTouchListener((v, event) -> onCandyTouch(index, event));
 
                 GridLayout.LayoutParams params =
                         new GridLayout.LayoutParams(
@@ -211,39 +237,433 @@ public class GameActivity extends AppCompatActivity
         }
     }
 
-    private void onCandyTapped(int index) {
-        if (isGameEnded()) {
+    private boolean onCandyTouch(int index, MotionEvent event) {
+        if (busy || isGameEnded() || cellSize == 0) {
+            return true;
+        }
+
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (dragIndex >= 0) {
+                    return true;
+                }
+
+                dragIndex = index;
+                downX = event.getRawX();
+                downY = event.getRawY();
+                dragLocked = false;
+                dragNeighbor = -1;
+                piece(index).setTranslationZ(dp(8));
+                return true;
+
+            case MotionEvent.ACTION_MOVE:
+                if (dragIndex != index) {
+                    return true;
+                }
+
+                moveDrag(
+                        event.getRawX() - downX,
+                        event.getRawY() - downY
+                );
+                return true;
+
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (dragIndex != index) {
+                    return true;
+                }
+
+                finishDrag();
+                return true;
+
+            default:
+                return true;
+        }
+    }
+
+    private void moveDrag(float dx, float dy) {
+        if (!dragLocked) {
+            if (Math.hypot(dx, dy) < touchSlop) {
+                return;
+            }
+
+            dragLocked = true;
+            dragHorizontal = Math.abs(dx) >= Math.abs(dy);
+            dragSign = dragHorizontal
+                    ? (dx > 0 ? 1 : -1)
+                    : (dy > 0 ? 1 : -1);
+            dragNeighbor = neighborIndex(
+                    dragIndex,
+                    dragHorizontal,
+                    dragSign
+            );
+
+            if (dragNeighbor >= 0) {
+                piece(dragNeighbor).setTranslationZ(dp(4));
+            }
+        }
+
+        float delta = dragHorizontal ? dx : dy;
+
+        if (dragSign > 0) {
+            delta = Math.max(0, delta);
+        } else {
+            delta = Math.min(0, delta);
+        }
+
+        float limit = dragNeighbor >= 0 ? cellSize : cellSize * 0.22f;
+        delta = Math.max(-limit, Math.min(limit, delta));
+
+        View dragged = piece(dragIndex);
+        dragged.setTranslationX(dragHorizontal ? delta : 0);
+        dragged.setTranslationY(dragHorizontal ? 0 : delta);
+
+        if (dragNeighbor >= 0) {
+            View neighbor = piece(dragNeighbor);
+            neighbor.setTranslationX(dragHorizontal ? -delta : 0);
+            neighbor.setTranslationY(dragHorizontal ? 0 : -delta);
+        }
+    }
+
+    private void finishDrag() {
+        int from = dragIndex;
+        int to = dragNeighbor;
+        boolean horizontal = dragHorizontal;
+        dragIndex = -1;
+
+        View dragged = piece(from);
+        float offset = horizontal
+                ? dragged.getTranslationX()
+                : dragged.getTranslationY();
+        boolean commit = to >= 0 && Math.abs(offset) >= cellSize * 0.3f;
+        float target = commit ? Math.copySign(cellSize, offset) : 0;
+
+        if (!commit && Math.abs(offset) < 1f) {
+            clearMotion(from, to);
             return;
         }
 
-        if (selectedIndex < 0 || !isAdjacent(selectedIndex, index)) {
-            selectedIndex = selectedIndex == index ? -1 : index;
-            showSelection();
+        busy = true;
+        animateExchange(from, to, target, horizontal, () -> {
+            clearMotion(from, to);
+
+            if (!commit) {
+                busy = false;
+                return;
+            }
+
+            swap(from, to);
+
+            if (!containsMatch(readBoard())) {
+                animateExchange(from, to, target, horizontal, () -> {
+                    clearMotion(from, to);
+                    swap(from, to);
+                    busy = false;
+                });
+                return;
+            }
+
+            beginCascade();
+        });
+    }
+
+    private void beginCascade() {
+        int[][] board = readBoard();
+        List<Step> steps = new ArrayList<>();
+        int removed = collectSteps(board, steps);
+        settledRemoved = removed;
+        settledBoard = flatten(board);
+
+        if (steps.isEmpty()) {
+            settledBoard = null;
+            settledRemoved = 0;
+            busy = false;
             return;
         }
 
-        int first = selectedIndex;
-        selectedIndex = -1;
-        showSelection();
+        playSteps(steps, 0, removed);
+    }
 
-        swap(first, index);
+    private int collectSteps(int[][] board, List<Step> steps) {
+        int removed = 0;
+        int guard = ROWS * COLS;
 
-        int removed = removeMatchedCandies();
-        if (removed == 0) {
-            swap(first, index);
+        while (guard-- > 0) {
+            int[] pops = popIndices(CandyMatch.findMatches(board));
+
+            if (pops.length == 0) {
+                break;
+            }
+
+            removed += pops.length;
+            CandyMatch.removeMatches(board);
+
+            int[][] holes = copyBoard(board);
+            CandyMatch.dropCandies(board);
+
+            if (containsMatch(board)) {
+                steps.add(makeStep(pops, holes, board, board));
+                continue;
+            }
+
+            int[][] beforeFill = copyBoard(board);
+
+            if (containsEmpty(board)) {
+                CandyMatch.generateNewCandies(
+                        board,
+                        random,
+                        CANDIES.length
+                );
+            }
+
+            steps.add(makeStep(pops, holes, beforeFill, board));
+
+            if (!containsMatch(board)) {
+                break;
+            }
+        }
+
+        return removed;
+    }
+
+    private Step makeStep(
+            int[] pops,
+            int[][] holes,
+            int[][] beforeFill,
+            int[][] after
+    ) {
+        float[] fromY = new float[ROWS * COLS];
+
+        for (int col = 0; col < COLS; col++) {
+            int dest = ROWS - 1;
+
+            for (int src = ROWS - 1; src >= 0; src--) {
+                if (holes[src][col] == CandyMatch.EMPTY) {
+                    continue;
+                }
+
+                if (src != dest) {
+                    fromY[dest * COLS + col] = (src - dest) * cellSize;
+                }
+
+                dest--;
+            }
+
+            int spawned = 0;
+
+            for (int row = 0; row < ROWS; row++) {
+                if (beforeFill[row][col] != CandyMatch.EMPTY) {
+                    break;
+                }
+
+                spawned++;
+            }
+
+            for (int row = 0; row < spawned; row++) {
+                if (after[row][col] != CandyMatch.EMPTY) {
+                    fromY[row * COLS + col] = -spawned * cellSize;
+                }
+            }
+        }
+
+        return new Step(pops, flatten(after), fromY);
+    }
+
+    private void playSteps(List<Step> steps, int index, int removed) {
+        if (index >= steps.size()) {
+            finishCascade(removed);
             return;
         }
 
+        Step step = steps.get(index);
+
+        if (step.pops.length == 0) {
+            showStep(step);
+            fallThen(step, () -> playSteps(steps, index + 1, removed));
+            return;
+        }
+
+        AnimatorSet pop = new AnimatorSet();
+        List<Animator> anims = new ArrayList<>();
+
+        for (int i : step.pops) {
+            View view = piece(i);
+            view.setPivotX(view.getWidth() / 2f);
+            view.setPivotY(view.getHeight() / 2f);
+            anims.add(ObjectAnimator.ofFloat(view, View.SCALE_X, 1f, 0f));
+            anims.add(ObjectAnimator.ofFloat(view, View.SCALE_Y, 1f, 0f));
+            anims.add(ObjectAnimator.ofFloat(view, View.ALPHA, 1f, 0f));
+        }
+
+        pop.playTogether(anims);
+        pop.setDuration(150);
+        pop.setInterpolator(new DecelerateInterpolator());
+        play(pop, () -> {
+            showStep(step);
+            fallThen(step, () -> playSteps(steps, index + 1, removed));
+        });
+    }
+
+    private void showStep(Step step) {
+        String[] names = getResources()
+                .getStringArray(R.array.candy_names);
+
+        for (int i = 0; i < step.shown.length; i++) {
+            ImageView view = piece(i);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            view.setAlpha(1f);
+            view.setTranslationX(0f);
+            view.setTranslationY(step.fromY[i]);
+            view.setTranslationZ(step.fromY[i] == 0f ? 0f : dp(4));
+            showCandy(view, step.shown[i], names);
+        }
+    }
+
+    private void fallThen(Step step, Runnable after) {
+        List<Animator> anims = new ArrayList<>();
+
+        for (int i = 0; i < step.fromY.length; i++) {
+            if (step.fromY[i] == 0f) {
+                continue;
+            }
+
+            ObjectAnimator fall = ObjectAnimator.ofFloat(
+                    piece(i),
+                    View.TRANSLATION_Y,
+                    step.fromY[i],
+                    0f
+            );
+            int cells = Math.max(
+                    1,
+                    Math.round(Math.abs(step.fromY[i]) / cellSize)
+            );
+            fall.setDuration(140L * cells);
+            fall.setInterpolator(new LinearInterpolator());
+            anims.add(fall);
+        }
+
+        if (anims.isEmpty()) {
+            after.run();
+            return;
+        }
+
+        AnimatorSet set = new AnimatorSet();
+        set.playTogether(anims);
+        play(set, () -> {
+            for (int i = 0; i < boardGrid.getChildCount(); i++) {
+                piece(i).setTranslationZ(0f);
+            }
+
+            after.run();
+        });
+    }
+
+    private void finishCascade(int removed) {
+        if (settledBoard != null) {
+            boardState = settledBoard.clone();
+        }
+
+        settledBoard = null;
+        settledRemoved = 0;
+        refreshCandies();
+        resetMotion();
+        busy = false;
         onMoveCompleted(removed * POINTS_PER_CANDY);
     }
 
-    private boolean isAdjacent(int a, int b) {
-        int rowA = a / COLS;
-        int colA = a % COLS;
-        int rowB = b / COLS;
-        int colB = b % COLS;
+    private void animateExchange(
+            int from,
+            int to,
+            float target,
+            boolean horizontal,
+            Runnable after
+    ) {
+        List<Animator> anims = new ArrayList<>();
+        View dragged = piece(from);
+        String property = horizontal ? "translationX" : "translationY";
 
-        return Math.abs(rowA - rowB) + Math.abs(colA - colB) == 1;
+        anims.add(ObjectAnimator.ofFloat(
+                dragged,
+                property,
+                horizontal
+                        ? dragged.getTranslationX()
+                        : dragged.getTranslationY(),
+                target
+        ));
+
+        if (to >= 0) {
+            View neighbor = piece(to);
+            anims.add(ObjectAnimator.ofFloat(
+                    neighbor,
+                    property,
+                    horizontal
+                            ? neighbor.getTranslationX()
+                            : neighbor.getTranslationY(),
+                    -target
+            ));
+        }
+
+        AnimatorSet set = new AnimatorSet();
+        set.playTogether(anims);
+        set.setDuration(130);
+        set.setInterpolator(new DecelerateInterpolator());
+        play(set, after);
+    }
+
+    private void play(Animator animator, Runnable after) {
+        int token = ++animToken;
+
+        if (running != null) {
+            Animator previous = running;
+            running = null;
+            previous.cancel();
+        }
+
+        running = animator;
+        animator.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (cancelled || token != animToken) {
+                    return;
+                }
+
+                if (running == animation) {
+                    running = null;
+                }
+
+                after.run();
+            }
+        });
+        animator.start();
+    }
+
+    private int neighborIndex(
+            int index,
+            boolean horizontal,
+            int direction
+    ) {
+        int row = index / COLS;
+        int col = index % COLS;
+
+        if (horizontal) {
+            col += direction;
+        } else {
+            row += direction;
+        }
+
+        if (row < 0 || row >= ROWS || col < 0 || col >= COLS) {
+            return -1;
+        }
+
+        return row * COLS + col;
     }
 
     private void swap(int a, int b) {
@@ -253,13 +673,30 @@ public class GameActivity extends AppCompatActivity
         refreshCandies();
     }
 
-    private void showSelection() {
-        int highlight = getColor(R.color.gold);
+    private ImageView piece(int index) {
+        return (ImageView) boardGrid.getChildAt(index);
+    }
 
+    private void clearMotion(int from, int to) {
+        resetPiece(piece(from));
+
+        if (to >= 0) {
+            resetPiece(piece(to));
+        }
+    }
+
+    private void resetPiece(View view) {
+        view.setTranslationX(0f);
+        view.setTranslationY(0f);
+        view.setTranslationZ(0f);
+        view.setScaleX(1f);
+        view.setScaleY(1f);
+        view.setAlpha(1f);
+    }
+
+    private void resetMotion() {
         for (int i = 0; i < boardGrid.getChildCount(); i++) {
-            boardGrid.getChildAt(i).setBackgroundColor(
-                    i == selectedIndex ? highlight : Color.TRANSPARENT
-            );
+            resetPiece(boardGrid.getChildAt(i));
         }
     }
 
@@ -448,13 +885,43 @@ public class GameActivity extends AppCompatActivity
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
-        outState.putInt("score", score);
-        outState.putInt("moves", moves.getRemaining());
-        outState.putBoolean("ended", gameEnded);
-        outState.putBoolean("won", won);
-        outState.putIntArray("board", boardState);
+        if (settledBoard != null) {
+            int savedScore = (int) Math.min(
+                    Integer.MAX_VALUE,
+                    (long) score + settledRemoved * POINTS_PER_CANDY
+            );
+            int savedMoves = moves.getRemaining() > 0
+                    ? moves.getRemaining() - 1
+                    : 0;
+            boolean savedEnded = savedScore >= TARGET_SCORE
+                    || savedMoves == 0;
+
+            outState.putInt("score", savedScore);
+            outState.putInt("moves", savedMoves);
+            outState.putBoolean("ended", savedEnded);
+            outState.putBoolean("won", savedScore >= TARGET_SCORE);
+            outState.putIntArray("board", settledBoard);
+        } else {
+            outState.putInt("score", score);
+            outState.putInt("moves", moves.getRemaining());
+            outState.putBoolean("ended", gameEnded);
+            outState.putBoolean("won", won);
+            outState.putIntArray("board", boardState);
+        }
 
         super.onSaveInstanceState(outState);
+    }
+
+    @Override
+    protected void onDestroy() {
+        animToken++;
+
+        if (running != null) {
+            running.cancel();
+            running = null;
+        }
+
+        super.onDestroy();
     }
 
     @Override
@@ -571,5 +1038,88 @@ public class GameActivity extends AppCompatActivity
         return Math.round(
                 value * getResources().getDisplayMetrics().density
         );
+    }
+
+    private int[] popIndices(boolean[][] matched) {
+        int count = 0;
+
+        for (boolean[] row : matched) {
+            for (boolean cell : row) {
+                if (cell) {
+                    count++;
+                }
+            }
+        }
+
+        int[] pops = new int[count];
+        int n = 0;
+
+        for (int row = 0; row < ROWS; row++) {
+            for (int col = 0; col < COLS; col++) {
+                if (matched[row][col]) {
+                    pops[n++] = row * COLS + col;
+                }
+            }
+        }
+
+        return pops;
+    }
+
+    private boolean containsMatch(int[][] board) {
+        boolean[][] matched = CandyMatch.findMatches(board);
+
+        for (boolean[] row : matched) {
+            for (boolean cell : row) {
+                if (cell) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private boolean containsEmpty(int[][] board) {
+        for (int[] row : board) {
+            for (int candy : row) {
+                if (candy == CandyMatch.EMPTY) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private int[][] copyBoard(int[][] board) {
+        int[][] copy = new int[ROWS][COLS];
+
+        for (int row = 0; row < ROWS; row++) {
+            System.arraycopy(board[row], 0, copy[row], 0, COLS);
+        }
+
+        return copy;
+    }
+
+    private int[] flatten(int[][] board) {
+        int[] flat = new int[ROWS * COLS];
+
+        for (int row = 0; row < ROWS; row++) {
+            System.arraycopy(board[row], 0, flat, row * COLS, COLS);
+        }
+
+        return flat;
+    }
+
+    private static final class Step {
+        final int[] pops;
+        final int[] shown;
+        final float[] fromY;
+
+        Step(int[] pops, int[] shown, float[] fromY) {
+            this.pops = pops;
+            this.shown = shown;
+            this.fromY = fromY;
+        }
     }
 }
