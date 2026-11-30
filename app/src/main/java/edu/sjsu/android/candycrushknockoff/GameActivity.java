@@ -1,6 +1,7 @@
 package edu.sjsu.android.candycrushknockoff;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.FrameLayout;
@@ -24,6 +25,7 @@ public class GameActivity extends AppCompatActivity
 
     // Temporary level rules.
     private static final int TARGET_SCORE = 1000;
+    private static final int POINTS_PER_CANDY = 60;
 
     private static final int[] CANDIES = {
             R.drawable.candy_gold,
@@ -42,6 +44,7 @@ public class GameActivity extends AppCompatActivity
     private GridLayout boardGrid;
     private boolean filled;
     private int[] boardState;
+    private int selectedIndex = -1;
     private final Random random = new Random();
 
     @Override
@@ -178,6 +181,9 @@ public class GameActivity extends AppCompatActivity
 
                 piece.setEnabled(!gameEnded);
 
+                final int index = row * COLS + col;
+                piece.setOnClickListener(v -> onCandyTapped(index));
+
                 GridLayout.LayoutParams params =
                         new GridLayout.LayoutParams(
                                 GridLayout.spec(row),
@@ -201,6 +207,58 @@ public class GameActivity extends AppCompatActivity
                     boardState,
                     row * COLS,
                     COLS
+            );
+        }
+    }
+
+    private void onCandyTapped(int index) {
+        if (isGameEnded()) {
+            return;
+        }
+
+        if (selectedIndex < 0 || !isAdjacent(selectedIndex, index)) {
+            selectedIndex = selectedIndex == index ? -1 : index;
+            showSelection();
+            return;
+        }
+
+        int first = selectedIndex;
+        selectedIndex = -1;
+        showSelection();
+
+        swap(first, index);
+
+        int removed = removeMatchedCandies();
+        if (removed == 0) {
+            swap(first, index);
+            return;
+        }
+
+        onMoveCompleted(removed * POINTS_PER_CANDY);
+    }
+
+    private boolean isAdjacent(int a, int b) {
+        int rowA = a / COLS;
+        int colA = a % COLS;
+        int rowB = b / COLS;
+        int colB = b % COLS;
+
+        return Math.abs(rowA - rowB) + Math.abs(colA - colB) == 1;
+    }
+
+    private void swap(int a, int b) {
+        int candy = boardState[a];
+        boardState[a] = boardState[b];
+        boardState[b] = candy;
+        refreshCandies();
+    }
+
+    private void showSelection() {
+        int highlight = getColor(R.color.gold);
+
+        for (int i = 0; i < boardGrid.getChildCount(); i++) {
+            boardGrid.getChildAt(i).setBackgroundColor(
+                    i == selectedIndex ? highlight : Color.TRANSPARENT
             );
         }
     }
