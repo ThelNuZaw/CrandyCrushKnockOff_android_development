@@ -1,6 +1,7 @@
 <resources>
 
     <string name="game_won_title">You Win!</string>
+    <string name="game_level_clear_title">Level Clear!</string>
     <string name="game_lost_title">You Lost!</string>
     <string name="score_progress">Score %1$d / %2$d</string>
     <string name="moves_remaining">Moves %1$d</string>
@@ -10,13 +11,14 @@
     <string name="game_over_best">Best: %1$d</string>
     <string name="game_over_new_best">New best!</string>
     <string name="game_over_play_again">Play again</string>
+    <string name="game_over_next_level">Next level</string>
     <string name="game_over_main_menu">Main menu</string>
 
     <string name="app_name">Sweet Smash</string>
     <string name="game_title">Sweet\nSmash</string>
     <string name="tagline">Garden City sweets</string>
     <string name="play">Play</string>
-    <string name="level_label">Level 1</string>
+    <string name="level_label">Level %1$d</string>
     <string name="score_label">Score 0</string>
     <string name="moves_label">Moves 20</string>
     <string name="back">Menu</string>

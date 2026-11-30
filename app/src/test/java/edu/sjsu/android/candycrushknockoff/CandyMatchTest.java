@@ -419,6 +419,176 @@ public class CandyMatchTest {
         assertEquals(0, count(CandyMatch.findMatches(board)));
     }
 
+    @Test
+    public void anAdjacentSwapThatLinesUpIsAMove() {
+        int[][] board = {
+                {0, 0, 1, 2},
+                {3, 4, 0, 5},
+                {6, 1, 2, 3},
+                {4, 5, 6, 1}
+        };
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertTrue(CandyMatch.hasMove(board));
+
+        swap(board, 0, 2, 1, 2);
+
+        assertTrue(count(CandyMatch.findMatches(board)) >= 3);
+
+        int removed = CandyMatch.removeDropAndRefill(
+                board,
+                new Random(2),
+                6
+        );
+
+        assertTrue(removed >= 3);
+        assertEquals(removed * 60, Level.pointsForCleared(removed));
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertFalse(containsEmpty(board));
+        assertEquals(0, CandyMatch.dropCandies(board));
+    }
+
+    @Test
+    public void aSwapThatDoesNotLineUpClearsNothing() {
+        int[][] board = {
+                {0, 1, 2},
+                {1, 2, 0},
+                {2, 0, 1}
+        };
+        int[][] before = copy(board);
+
+        assertFalse(CandyMatch.hasMove(board));
+
+        swap(board, 0, 0, 0, 1);
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertEquals(0, CandyMatch.removeDropAndRefill(board, always(3), 6));
+
+        swap(board, 0, 0, 0, 1);
+
+        assertEquals(before[0][0], board[0][0]);
+        assertEquals(before[0][1], board[0][1]);
+        assertEquals(before[2][2], board[2][2]);
+    }
+
+    @Test
+    public void theCornerOnlySwapsWithItsTwoNeighbors() {
+        int[][] board = {
+                {2, 0, 0},
+                {0, 1, 3},
+                {4, 5, 6}
+        };
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertTrue(CandyMatch.hasMove(board));
+
+        swap(board, 0, 0, 1, 0);
+
+        assertEquals(3, count(CandyMatch.findMatches(board)));
+        assertEquals(180, Level.pointsForCleared(3));
+    }
+
+    @Test
+    public void swappingEqualCandiesDoesNotClearOrScore() {
+        int[][] board = {
+                {0, 0, 1, 2},
+                {3, 4, 5, 6},
+                {1, 2, 3, 4},
+                {5, 6, 1, 2}
+        };
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+
+        swap(board, 0, 0, 0, 1);
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertEquals(0, CandyMatch.removeMatches(board));
+        assertEquals(0, Level.pointsForCleared(0));
+        assertEquals(0, board[0][0]);
+        assertEquals(0, board[0][1]);
+    }
+
+    @Test
+    public void aDeadBoardCanBeShuffledBackIntoAMove() {
+        int[][] board = {
+                {0, 1, 2},
+                {1, 2, 0},
+                {2, 0, 1}
+        };
+
+        assertFalse(CandyMatch.hasMove(board));
+
+        CandyMatch.reshuffleUntilPlayable(board, new Random(4), 6);
+
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertFalse(containsEmpty(board));
+        assertTrue(CandyMatch.hasMove(board));
+    }
+
+    @Test
+    public void aDealtBoardStartsClearAndPlayable() {
+        for (int seed = 0; seed < 40; seed++) {
+            int[][] board = new int[8][8];
+
+            CandyMatch.deal(board, new Random(seed), 6);
+
+            assertEquals(0, count(CandyMatch.findMatches(board)));
+            assertFalse(containsEmpty(board));
+            assertTrue(CandyMatch.hasMove(board));
+
+            for (int[] row : board) {
+                for (int candy : row) {
+                    assertTrue(candy >= 0 && candy < 6);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void crossingMatchScoresEachCandyOnce() {
+        int[][] plus = {
+                {0, 1, 0},
+                {1, 1, 1},
+                {0, 1, 0}
+        };
+
+        int removed = CandyMatch.removeMatches(plus);
+
+        assertEquals(5, removed);
+        assertEquals(300, Level.pointsForCleared(removed));
+        assertEquals(0, plus[0][0]);
+        assertEquals(CandyMatch.EMPTY, plus[1][1]);
+    }
+
+    @Test
+    public void fallingCascadeScoresTheWholeChain() {
+        int[][] board = {
+                {1, 0, 4},
+                {1, 3, 5},
+                {2, 2, 2},
+                {1, 4, 6}
+        };
+
+        int removed = CandyMatch.removeDropAndRefill(board, always(0), 6);
+
+        assertEquals(6, removed);
+        assertEquals(360, Level.pointsForCleared(removed));
+        assertEquals(0, count(CandyMatch.findMatches(board)));
+        assertFalse(containsEmpty(board));
+    }
+
+    private static void swap(
+            int[][] board,
+            int row,
+            int col,
+            int otherRow,
+            int otherCol
+    ) {
+        int held = board[row][col];
+        board[row][col] = board[otherRow][otherCol];
+        board[otherRow][otherCol] = held;
+    }
+
     private static boolean containsEmpty(int[][] board) {
         for (int[] row : board) {
             for (int candy : row) {
