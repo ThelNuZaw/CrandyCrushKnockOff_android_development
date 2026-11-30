@@ -30,12 +30,10 @@ import java.util.Random;
 public class GameActivity extends AppCompatActivity
         implements GameOverFragment.Listener {
 
+    static final String EXTRA_LEVEL = "level";
+
     private static final int ROWS = 8;
     private static final int COLS = 8;
-
-    // Temporary level rules.
-    private static final int TARGET_SCORE = 1000;
-    private static final int POINTS_PER_CANDY = 60;
 
     private static final int[] CANDIES = {
             R.drawable.candy_gold,
@@ -47,6 +45,7 @@ public class GameActivity extends AppCompatActivity
     };
 
     private int score = 0;
+    private Level level = Level.of(1);
     private final MoveCounter moves = new MoveCounter();
     private boolean gameEnded = false;
     private boolean won = false;
@@ -106,13 +105,17 @@ public class GameActivity extends AppCompatActivity
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         sounds = new GameSounds(this);
 
+        level = Level.of(getIntent().getIntExtra(EXTRA_LEVEL, 1));
+        moves.setRemaining(level.moves());
+
         // Restore progress after rotation or activity recreation.
         if (savedInstanceState != null) {
+            level = Level.of(savedInstanceState.getInt("level", level.number()));
             score = savedInstanceState.getInt("score", 0);
             moves.setRemaining(
                     savedInstanceState.getInt(
                             "moves",
-                            MoveCounter.STARTING_MOVES
+                            level.moves()
                     )
             );
             gameEnded = savedInstanceState.getBoolean("ended", false);
@@ -170,7 +173,20 @@ public class GameActivity extends AppCompatActivity
         cellSize = innerWidth / COLS;
 
         int[][] placed = new int[ROWS][COLS];
-        Random random = new Random();
+
+        if (boardState != null && boardState.length == ROWS * COLS) {
+            for (int row = 0; row < ROWS; row++) {
+                System.arraycopy(
+                        boardState,
+                        row * COLS,
+                        placed[row],
+                        0,
+                        COLS
+                );
+            }
+        } else {
+            CandyMatch.deal(placed, random, CANDIES.length);
+        }
 
         String[] names = getResources()
                 .getStringArray(R.array.candy_names);
@@ -179,21 +195,7 @@ public class GameActivity extends AppCompatActivity
 
         for (int row = 0; row < ROWS; row++) {
             for (int col = 0; col < COLS; col++) {
-                int candy;
-
-                if (boardState != null
-                        && boardState.length == ROWS * COLS) {
-
-                    candy = boardState[row * COLS + col];
-
-                } else {
-                    // Avoid starting with three matching candies in a line.
-                    do {
-                        candy = random.nextInt(CANDIES.length);
-                    } while (makesThree(placed, row, col, candy));
-                }
-
-                placed[row][col] = candy;
+                int candy = placed[row][col];
 
                 ImageView piece = new ImageView(this);
                 showCandy(piece, candy, names);
@@ -346,6 +348,11 @@ public class GameActivity extends AppCompatActivity
         }
 
         busy = true;
+
+        if (commit) {
+            sounds.playSwipe();
+        }
+
         animateExchange(from, to, target, horizontal, () -> {
             clearMotion(from, to);
 
@@ -573,7 +580,32 @@ public class GameActivity extends AppCompatActivity
         refreshCandies();
         resetMotion();
         busy = false;
-        onMoveCompleted(removed * POINTS_PER_CANDY);
+        onMoveCompleted(Level.pointsForCleared(removed));
+        restoreAMoveIfNeeded();
+    }
+
+    /**
+     * A board with no matching swap would leave the player stuck.
+     * Shuffle it into a board that still has a move.
+     */
+    private void restoreAMoveIfNeeded() {
+        if (gameEnded || !hasBoard()) {
+            return;
+        }
+
+        int[][] board = readBoard();
+
+        if (CandyMatch.hasMove(board)) {
+            return;
+        }
+
+        CandyMatch.reshuffleUntilPlayable(
+                board,
+                random,
+                CANDIES.length
+        );
+        writeBoard(board);
+        refreshCandies();
     }
 
     private void animateExchange(
@@ -583,10 +615,6 @@ public class GameActivity extends AppCompatActivity
             boolean horizontal,
             Runnable after
     ) {
-        if (target != 0f) {
-            sounds.playSwipe();
-        }
-
         List<Animator> anims = new ArrayList<>();
         View dragged = piece(from);
         String property = horizontal ? "translationX" : "translationY";
@@ -814,19 +842,21 @@ public class GameActivity extends AppCompatActivity
             );
         }
 
-        // Use long during addition to avoid integer overflow.
-        score = (int) Math.min(
-                Integer.MAX_VALUE,
-                (long) score + pointsEarned
-        );
+        score = Level.addScore(score, pointsEarned);
 
         moves.spend();
 
         updateLabels();
 
-        // Check winning first so reaching the target on the final move wins.
-        if (score >= TARGET_SCORE || moves.isOut()) {
-            won = score >= TARGET_SCORE;
+        // Reaching the target wins, including when that move spends the last one.
+        Level.Result result = Level.result(
+                score,
+                moves.getRemaining(),
+                level.targetScore()
+        );
+
+        if (result != Level.Result.PLAYING) {
+            won = result == Level.Result.WON;
             gameEnded = true;
 
             boardGrid.setEnabled(false);
@@ -857,12 +887,17 @@ public class GameActivity extends AppCompatActivity
     private void updateLabels() {
         TextView scoreLabel = findViewById(R.id.scoreLabel);
         TextView movesLabel = findViewById(R.id.movesLabel);
+        TextView levelLabel = findViewById(R.id.levelLabel);
+
+        levelLabel.setText(
+                getString(R.string.level_label, level.number())
+        );
 
         scoreLabel.setText(
                 getString(
                         R.string.score_progress,
                         score,
-                        TARGET_SCORE
+                        level.targetScore()
                 )
         );
 
@@ -882,7 +917,8 @@ public class GameActivity extends AppCompatActivity
                     getSupportFragmentManager(),
                     this,
                     score,
-                    won
+                    won,
+                    won && level.hasNext()
             );
         }
     }
@@ -897,21 +933,26 @@ public class GameActivity extends AppCompatActivity
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt("level", level.number());
+
         if (settledBoard != null) {
-            int savedScore = (int) Math.min(
-                    Integer.MAX_VALUE,
-                    (long) score + settledRemoved * POINTS_PER_CANDY
+            int savedScore = Level.addScore(
+                    score,
+                    Level.pointsForCleared(settledRemoved)
             );
             int savedMoves = moves.getRemaining() > 0
                     ? moves.getRemaining() - 1
                     : 0;
-            boolean savedEnded = savedScore >= TARGET_SCORE
-                    || savedMoves == 0;
+            Level.Result saved = Level.result(
+                    savedScore,
+                    savedMoves,
+                    level.targetScore()
+            );
 
             outState.putInt("score", savedScore);
             outState.putInt("moves", savedMoves);
-            outState.putBoolean("ended", savedEnded);
-            outState.putBoolean("won", savedScore >= TARGET_SCORE);
+            outState.putBoolean("ended", saved != Level.Result.PLAYING);
+            outState.putBoolean("won", saved == Level.Result.WON);
             outState.putIntArray("board", settledBoard);
         } else {
             outState.putInt("score", score);
@@ -922,6 +963,24 @@ public class GameActivity extends AppCompatActivity
         }
 
         super.onSaveInstanceState(outState);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        if (sounds != null) {
+            sounds.startMusic();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (sounds != null) {
+            sounds.pauseMusic();
+        }
+
+        super.onPause();
     }
 
     @Override
@@ -942,8 +1001,20 @@ public class GameActivity extends AppCompatActivity
 
     @Override
     public void onPlayAgain() {
-        // Start a fresh game with score 0 and 20 moves.
-        startActivity(new Intent(this, GameActivity.class));
+        // A loss retries this level. Clearing the last level starts over.
+        int next = won && !level.hasNext() ? 1 : level.number();
+        startLevel(next);
+    }
+
+    @Override
+    public void onNextLevel() {
+        startLevel(level.next().number());
+    }
+
+    private void startLevel(int number) {
+        Intent game = new Intent(this, GameActivity.class);
+        game.putExtra(EXTRA_LEVEL, number);
+        startActivity(game);
         finish();
     }
 
@@ -1031,23 +1102,6 @@ public class GameActivity extends AppCompatActivity
 
         piece.setImageResource(CANDIES[candy]);
         piece.setContentDescription(names[candy]);
-    }
-
-    private boolean makesThree(
-            int[][] placed,
-            int row,
-            int col,
-            int candy
-    ) {
-        boolean horizontal = col >= 2
-                && placed[row][col - 1] == candy
-                && placed[row][col - 2] == candy;
-
-        boolean vertical = row >= 2
-                && placed[row - 1][col] == candy
-                && placed[row - 2][col] == candy;
-
-        return horizontal || vertical;
     }
 
     private int dp(int value) {

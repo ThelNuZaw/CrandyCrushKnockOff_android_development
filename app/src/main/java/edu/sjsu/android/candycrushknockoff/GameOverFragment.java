@@ -24,6 +24,8 @@ public class GameOverFragment extends DialogFragment {
     public interface Listener {
         void onPlayAgain();
 
+        void onNextLevel();
+
         void onMainMenu();
     }
 
@@ -33,6 +35,7 @@ public class GameOverFragment extends DialogFragment {
     private static final String ARG_SCORE = "score";
     private static final String ARG_BEST = "best";
     private static final String ARG_NEW_BEST = "new_best";
+    private static final String ARG_NEXT = "next";
 
     /**
      * Retains compatibility with existing calls that omit the result.
@@ -43,7 +46,7 @@ public class GameOverFragment extends DialogFragment {
             @NonNull Context context,
             int finalScore
     ) {
-        show(fragmentManager, context, finalScore, false);
+        show(fragmentManager, context, finalScore, false, false);
     }
 
     /**
@@ -54,6 +57,20 @@ public class GameOverFragment extends DialogFragment {
             @NonNull Context context,
             int finalScore,
             boolean won
+    ) {
+        show(fragmentManager, context, finalScore, won, false);
+    }
+
+    /**
+     * Saves the best score and displays the result.
+     * nextLevel is true when a cleared level still has another board.
+     */
+    public static void show(
+            @NonNull FragmentManager fragmentManager,
+            @NonNull Context context,
+            int finalScore,
+            boolean won,
+            boolean nextLevel
     ) {
         // Avoid changing fragments after state saving or opening duplicates.
         if (fragmentManager.isStateSaved()
@@ -73,6 +90,7 @@ public class GameOverFragment extends DialogFragment {
         args.putInt(ARG_SCORE, finalScore);
         args.putInt(ARG_BEST, best);
         args.putBoolean(ARG_NEW_BEST, newBest);
+        args.putBoolean(ARG_NEXT, nextLevel);
 
         GameOverFragment fragment = new GameOverFragment();
         fragment.setArguments(args);
@@ -118,12 +136,15 @@ public class GameOverFragment extends DialogFragment {
         View newBest = view.findViewById(R.id.game_over_new_best);
 
         boolean won = args.getBoolean(ARG_WON);
+        boolean nextLevel = args.getBoolean(ARG_NEXT);
 
-        title.setText(
-                won
-                        ? R.string.game_won_title
-                        : R.string.game_lost_title
-        );
+        if (won && nextLevel) {
+            title.setText(R.string.game_level_clear_title);
+        } else if (won) {
+            title.setText(R.string.game_won_title);
+        } else {
+            title.setText(R.string.game_lost_title);
+        }
 
         score.setText(
                 getString(
@@ -145,16 +166,27 @@ public class GameOverFragment extends DialogFragment {
                         : View.GONE
         );
 
-        view.findViewById(R.id.game_over_play_again)
-                .setOnClickListener(v -> {
-                    Listener listener = findListener();
+        View playAgain = view.findViewById(R.id.game_over_play_again);
 
-                    dismiss();
+        if (nextLevel) {
+            ((TextView) playAgain).setText(R.string.game_over_next_level);
+        }
 
-                    if (listener != null) {
-                        listener.onPlayAgain();
-                    }
-                });
+        playAgain.setOnClickListener(v -> {
+            Listener listener = findListener();
+
+            dismiss();
+
+            if (listener == null) {
+                return;
+            }
+
+            if (nextLevel) {
+                listener.onNextLevel();
+            } else {
+                listener.onPlayAgain();
+            }
+        });
 
         view.findViewById(R.id.game_over_main_menu)
                 .setOnClickListener(v -> {
