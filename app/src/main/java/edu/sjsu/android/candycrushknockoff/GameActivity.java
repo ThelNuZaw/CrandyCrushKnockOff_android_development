@@ -68,6 +68,7 @@ public class GameActivity extends AppCompatActivity
     private int settledRemoved;
     private Animator running;
     private int animToken;
+    private GameSounds sounds;
     private final Random random = new Random();
 
     @Override
@@ -103,6 +104,7 @@ public class GameActivity extends AppCompatActivity
         boardGrid.setClipChildren(false);
         boardGrid.setClipToPadding(false);
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        sounds = new GameSounds(this);
 
         // Restore progress after rotation or activity recreation.
         if (savedInstanceState != null) {
@@ -498,6 +500,7 @@ public class GameActivity extends AppCompatActivity
         pop.playTogether(anims);
         pop.setDuration(150);
         pop.setInterpolator(new DecelerateInterpolator());
+        sounds.playPop();
         play(pop, () -> {
             showStep(step);
             fallThen(step, () -> playSteps(steps, index + 1, removed));
@@ -555,6 +558,7 @@ public class GameActivity extends AppCompatActivity
                 piece(i).setTranslationZ(0f);
             }
 
+            sounds.playThunk();
             after.run();
         });
     }
@@ -579,6 +583,10 @@ public class GameActivity extends AppCompatActivity
             boolean horizontal,
             Runnable after
     ) {
+        if (target != 0f) {
+            sounds.playSwipe();
+        }
+
         List<Animator> anims = new ArrayList<>();
         View dragged = piece(from);
         String property = horizontal ? "translationX" : "translationY";
@@ -827,6 +835,10 @@ public class GameActivity extends AppCompatActivity
                 boardGrid.getChildAt(i).setEnabled(false);
             }
 
+            if (won) {
+                sounds.playCheer();
+            }
+
             showResultIfReady();
         }
     }
@@ -919,6 +931,10 @@ public class GameActivity extends AppCompatActivity
         if (running != null) {
             running.cancel();
             running = null;
+        }
+
+        if (sounds != null) {
+            sounds.release();
         }
 
         super.onDestroy();
