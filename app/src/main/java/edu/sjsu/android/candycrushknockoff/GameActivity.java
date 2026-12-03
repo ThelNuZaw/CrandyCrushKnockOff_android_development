@@ -123,6 +123,9 @@ public class GameActivity extends AppCompatActivity
             boardState = savedInstanceState.getIntArray("board");
         }
 
+        ImageView background = findViewById(R.id.gameBackground);
+        background.setImageResource(backgroundFor(level.number()));
+
         updateLabels();
 
         findViewById(R.id.boardHolder)
@@ -882,6 +885,21 @@ public class GameActivity extends AppCompatActivity
 
     public int getMovesRemaining() {
         return moves.getRemaining();
+    }
+
+    /**
+     * Level 1 uses the menu painting. The later levels each have their own.
+     */
+    private static int backgroundFor(int number) {
+        if (number >= 3) {
+            return R.drawable.bg_level_3;
+        }
+
+        if (number == 2) {
+            return R.drawable.bg_level_2;
+        }
+
+        return R.drawable.bg_level_1;
     }
 
     private void updateLabels() {

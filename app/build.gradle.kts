@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "edu.sjsu.android.candycrushknockoff"
-        minSdk = 24
+        minSdk = 29
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"

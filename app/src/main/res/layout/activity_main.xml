@@ -13,7 +13,7 @@
         android:contentDescription="@null"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"
-        android:src="@drawable/bg_candy_land" />
+        android:src="@drawable/bg_level_1" />
 
     <LinearLayout
         android:id="@+id/menuContent"
